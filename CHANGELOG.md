@@ -1,4 +1,10 @@
 # Changelog
+## [0.3.5] - 2026-12-07
+
+### Bug Fixes
+
+- Fix(cli): rechazar claves vacías en `resolve_key`. El driver `shell` de Podman ejecuta `crypta delete` con `SECRET_ID` vacío al crear un secreto con `--replace` que aún no existe; como crypta aceptaba claves vacías y salía con `rc=0`, podman no detectaba el error y caía en el bug de `secretsdb.go` (*more than one result secret with prefix*). Ahora `resolve_key` rechaza claves vacías o compuestas solo por espacios en blanco.
+
 ## [0.3.4] - 2026-11-20
 
 ### Features
