@@ -165,17 +165,19 @@ fn run(cli: Cli) -> Result<()> {
     run_command(&cli.command, &secrets_dir, &secrets_file)
 }
 
-/// Resuelve la clave del secreto desde parámetro o variable de entorno SECRET_ID
+/// Resuelve la clave del secreto desde parámetro o variable de entorno SECRET_ID.
+/// Rechaza claves vacías o compuestas solo por espacios en blanco.
 fn resolve_key(key_param: Option<&str>) -> Result<String> {
-    match key_param {
-        Some(key) => Ok(key.to_string()),
-        None => {
-            std::env::var("SECRET_ID")
-                .map_err(|_| anyhow::anyhow!(
-                    "No se proporcionó clave. Usa el parámetro KEY o define la variable de entorno SECRET_ID"
-                ))
-        }
+    let key = match key_param {
+        Some(key) => key.to_string(),
+        None => std::env::var("SECRET_ID").map_err(|_| anyhow::anyhow!(
+            "No se proporcionó clave. Usa el parámetro KEY o define la variable de entorno SECRET_ID"
+        ))?,
+    };
+    if key.trim().is_empty() {
+        anyhow::bail!("La clave no puede estar vacía");
     }
+    Ok(key)
 }
 
 fn run_command(command: &Commands, secrets_dir: &str, secrets_file: &str) -> Result<()> {
@@ -426,5 +428,60 @@ fn same_file(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// Serializa los tests que tocan variables de entorno: el runner los
+    /// ejecuta en paralelo dentro del mismo proceso y `std::env` es global.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn resolve_key_should_return_error_when_key_param_is_empty() {
+        assert!(resolve_key(Some("")).is_err());
+    }
+
+    #[test]
+    fn resolve_key_should_return_error_when_key_param_is_whitespace() {
+        assert!(resolve_key(Some("   ")).is_err());
+    }
+
+    #[test]
+    fn resolve_key_should_return_key_param_when_it_is_not_empty() {
+        assert_eq!(resolve_key(Some("clave")).unwrap(), "clave");
+    }
+
+    #[test]
+    fn resolve_key_should_return_error_when_no_key_param_and_no_secret_id() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::remove_var("SECRET_ID");
+        assert!(resolve_key(None).is_err());
+    }
+
+    #[test]
+    fn resolve_key_should_return_error_when_secret_id_is_empty() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::set_var("SECRET_ID", "");
+        assert!(resolve_key(None).is_err());
+    }
+
+    #[test]
+    fn resolve_key_should_return_error_when_secret_id_is_whitespace() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::set_var("SECRET_ID", "   ");
+        assert!(resolve_key(None).is_err());
+    }
+
+    #[test]
+    fn resolve_key_should_return_secret_id_when_key_param_is_none() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::set_var("SECRET_ID", "clave");
+        let result = resolve_key(None);
+        std::env::remove_var("SECRET_ID");
+        assert_eq!(result.unwrap(), "clave");
     }
 }
