@@ -15,6 +15,23 @@ Usa esta skill cuando necesites leer, renderizar o verificar secretos con el CLI
    crypta list
    ```
 
+   Para buscar claves por patrón (subcadena case-insensitive, o glob con `--glob`):
+
+   ```sh
+   crypta search DB
+   crypta search --glob "DB_*"
+   ```
+
+   Muestra solo claves (nunca valores).
+
+   Para comprobar si una clave existe sin salida (exit 0/1/2):
+
+   ```sh
+   crypta exists API_KEY
+   ```
+
+   `exists` es silencioso: no imprime nada, solo el código de salida.
+
 2. **Materializa una plantilla sin exponer el resultado**
 
    ```sh
