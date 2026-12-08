@@ -61,6 +61,27 @@ enum Commands {
     /// Lista todas las claves
     #[command(alias = "ls")]
     List,
+    /// Busca claves que coincidan con un patrón
+    #[command(alias = "sr")]
+    Search {
+        /// Patrón de búsqueda (substring case-insensitive, o glob con --glob)
+        pattern: String,
+        /// Usar patrón glob (*, ?, [abc]) en lugar de substring
+        #[arg(long, short = 'g', default_value_t = false)]
+        glob: bool,
+        /// Registrar el acceso en el log de auditoría
+        #[arg(long, default_value_t = false)]
+        log_access: bool,
+    },
+    /// Verifica si una clave existe (exit code 0/1, sin salida)
+    #[command(alias = "exi")]
+    Exists {
+        /// Clave del secreto (o usa variable de entorno SECRET_ID)
+        key: Option<String>,
+        /// Registrar el acceso en el log de auditoría
+        #[arg(long, default_value_t = false)]
+        log_access: bool,
+    },
     /// Elimina una clave
     #[command(alias = "rm")]
     Delete {
@@ -220,6 +241,42 @@ fn run_command(command: &Commands, secrets_dir: &str, secrets_file: &str) -> Res
             }
         }
         Commands::List => secrets::list(secrets_file),
+        Commands::Search {
+            pattern,
+            glob,
+            log_access,
+        } => {
+            let keys = secrets::search_keys(secrets_file, pattern, *glob)?;
+            for key in keys {
+                println!("{key}");
+            }
+            if *log_access {
+                secrets::write_access_log(secrets_file, "search", pattern)?;
+            }
+            Ok(())
+        }
+        Commands::Exists { key, log_access } => {
+            // exists must be silent: no stdout/stderr, exit 0/1/2
+            let key = match resolve_key(key.as_deref()) {
+                Ok(k) => k,
+                Err(_) => std::process::exit(2),
+            };
+            match secrets::key_exists(secrets_file, &key) {
+                Ok(true) => {
+                    if *log_access {
+                        let _ = secrets::write_access_log(secrets_file, "exists", &key);
+                    }
+                    Ok(())
+                }
+                Ok(false) => {
+                    if *log_access {
+                        let _ = secrets::write_access_log(secrets_file, "exists", &key);
+                    }
+                    std::process::exit(1);
+                }
+                Err(_) => std::process::exit(2),
+            }
+        }
         Commands::Delete { key } => {
             let key = resolve_key(key.as_deref())?;
             secrets::remove(secrets_file, &key)

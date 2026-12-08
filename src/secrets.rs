@@ -9,6 +9,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::Command;
 use tracing::{debug, info};
+use wildmatch::WildMatch;
 
 pub fn add(secrets_dir: &str, secrets_file: &str, key: &str, value: &str) -> Result<()> {
     info!("Añadiendo secreto '{}'", key);
@@ -242,6 +243,98 @@ pub fn list(secrets_file: &str) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Busca claves que coincidan con un patrón.
+///
+/// - `pattern`: subcadena (case-insensitive) o glob si `is_glob=true`
+/// - Devuelve vector de claves ordenadas alfabéticamente
+pub fn search_keys(secrets_file: &str, pattern: &str, is_glob: bool) -> Result<Vec<String>> {
+    if !Path::new(secrets_file).exists() {
+        anyhow::bail!(
+            "El archivo de secretos no existe: {}\n\nPrimero añade un secreto con: crypta add CLAVE valor",
+            secrets_file
+        );
+    }
+
+    verify_sops_installed()?;
+
+    debug!("Desencriptando con sops para búsqueda...");
+    let output = Command::new("sops")
+        .arg("-d")
+        .arg(secrets_file)
+        .output()
+        .context("No se pudo ejecutar sops")?;
+
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("Error al desencriptar: {}", error);
+    }
+
+    let decrypted_content = String::from_utf8(output.stdout)
+        .context("El contenido desencriptado no es UTF-8 válido")?;
+
+    let yaml: Value =
+        serde_yaml::from_str(&decrypted_content).context("No se pudo parsear el contenido YAML")?;
+
+    let mut keys = Vec::new();
+    if let Value::Mapping(map) = yaml {
+        for key in map.keys() {
+            if let Some(key_str) = key.as_str() {
+                let matches = if is_glob {
+                    // fnmatch con FNM_CASEFOLD para case-insensitive
+                    WildMatch::new(pattern).is_match(key_str)
+                } else {
+                    // Substring case-insensitive
+                    key_str.to_lowercase().contains(&pattern.to_lowercase())
+                };
+                if matches || pattern.is_empty() {
+                    keys.push(key_str.to_string());
+                }
+            }
+        }
+    }
+
+    keys.sort();
+    Ok(keys)
+}
+
+/// Verifica si una clave existe en el store.
+///
+/// No valida el tipo de valor: la clave existe aunque el valor no sea string.
+pub fn key_exists(secrets_file: &str, key: &str) -> Result<bool> {
+    if !Path::new(secrets_file).exists() {
+        anyhow::bail!(
+            "El archivo de secretos no existe: {}\n\nPrimero añade un secreto con: crypta add CLAVE valor",
+            secrets_file
+        );
+    }
+
+    verify_sops_installed()?;
+
+    debug!("Desencriptando con sops para verificación de existencia...");
+    let output = Command::new("sops")
+        .arg("-d")
+        .arg(secrets_file)
+        .output()
+        .context("No se pudo ejecutar sops")?;
+
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("Error al desencriptar: {}", error);
+    }
+
+    let decrypted_content = String::from_utf8(output.stdout)
+        .context("El contenido desencriptado no es UTF-8 válido")?;
+
+    let yaml: Value =
+        serde_yaml::from_str(&decrypted_content).context("No se pudo parsear el contenido YAML")?;
+
+    if let Value::Mapping(map) = yaml {
+        Ok(map.contains_key(Value::String(key.to_string())))
+    } else {
+        Ok(false)
+    }
 }
 
 pub fn remove(secrets_file: &str, key: &str) -> Result<()> {
@@ -714,7 +807,7 @@ pub fn export_secrets(secrets_file: &str, format: &str) -> Result<String> {
 }
 
 /// Escribe una entrada en el log de auditoría
-fn write_access_log(secrets_file: &str, action: &str, key: &str) -> Result<()> {
+pub fn write_access_log(secrets_file: &str, action: &str, key: &str) -> Result<()> {
     let secrets_path = Path::new(secrets_file);
     let log_path = secrets_path
         .parent()
